@@ -1,0 +1,16 @@
+# Local experimental artifacts and secrets
+artifacts/
+data/
+processed/
+checkpoints/
+*.pt
+*.pth
+*.jsonl
+*.npz
+*.npy
+.env
+.env.*
+config/local.json
+__pycache__/
+.pytest_cache/
+.venv/
