@@ -2,9 +2,11 @@
 
 统一 XES3G5M 学习路径推荐实验与相关工作适配复现。
 
-当前阶段：实验协议设计，尚未实现环境或算法。详见 [实验标准 v1.0](docs/EXPERIMENT_PROTOCOL.md)。其中已继承的 KT 标准与新增设计决策明确区分；正式运行前须通过任务覆盖审计和本地资源哈希锁定。
+当前阶段：官方窗口级任务生成及覆盖审计，尚未实现环境或算法。详见 [实验标准 v1.1](docs/EXPERIMENT_PROTOCOL.md)。其中已继承的 KT 标准与新增设计决策明确区分；正式运行前须通过任务覆盖审计和本地资源哈希锁定。
 
 - XES-KT：冻结 KT 模型、数据划分及可靠性验证。
 - processed：共享题目、KC、诊断映射、难度、图谱。
 - 本仓库：任务集合、环境、基线及适配复现、评价。
 - 不提交原始学生历史、私有训练数据、权重或逐学生实验记录。
+
+任务审计：`python -u scripts/audit_tasks.py --kt-root ../kt-experiment --device cuda`。新结果保存在 `artifacts/tasks/v1_window/`，旧学生级结果保留于 `artifacts/tasks/v1/`。完整窗口不同KC数量至少20，学生级划分保持不变，Official Test 不读取。
