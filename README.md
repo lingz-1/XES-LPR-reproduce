@@ -1,3 +1,7 @@
+# 当前主实验配置：qDKT v2
+
+主模拟器及评价器已切换为冻结 qDKT Epoch 5。当前执行入口见 [QDKT_PROTOCOL.md](docs/QDKT_PROTOCOL.md)。以下原有 DIMKT v1 说明作为历史记录保留。
+
 # XES-LPR-reproduce
 
 统一 XES3G5M 学习路径推荐实验与相关工作适配复现。
