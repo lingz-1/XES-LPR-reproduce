@@ -8,6 +8,11 @@ from experiments.reliable_lpr.graph import load_graph
 from experiments.reliable_lpr.reference_policy import ReferencePolicy
 from experiments.reliable_lpr.rollout import stack_tasks,rollout,reference_callback
 from experiments.reliable_lpr.ppo import Policy,collect,update
+from experiments.reliable_lpr.graph_features import prerequisite_matrix
+from experiments.reliable_lpr.transition_adapter import TransitionAdapter
+from experiments.reliable_lpr.historical_constraint import HistoricalConstraint
+from experiments.reliable_lpr.calibration import build_calibration
+from experiments.reliable_lpr.robust_ppo import robust_update
 
 def tapes(h,b,device,generator):
     return tuple(torch.rand((h,b),device=device,generator=generator) for _ in range(2))
@@ -22,6 +27,14 @@ def main():
     p.add_argument("--batch",type=int,default=32)
     p.add_argument("--updates",type=int,default=64)
     p.add_argument("--eval-repeats",type=int,default=8)
+    p.add_argument("--mode",choices=["M0","M1","M2","M3","M4"],default="M0")
+    p.add_argument("--rank",type=int,default=4)
+    p.add_argument("--radius",type=float,default=.05)
+    p.add_argument("--trials",type=int,default=12)
+    p.add_argument("--search-repeats",type=int,default=4)
+    p.add_argument("--calibration-students",type=int,default=128)
+    p.add_argument("--delta",type=float,default=.002)
+    p.add_argument("--group-delta",type=float,default=.005)
     a=p.parse_args()
     if min(a.horizon,a.batch,a.updates,a.eval_repeats)<1:p.error("positive counts required")
     if a.output.exists():p.error("output already exists")
@@ -30,7 +43,17 @@ def main():
     protocol=json.loads(a.protocol.read_text(encoding="utf-8-sig"))
     edges,graph_info=load_graph(a.graph,protocol["practice_by_kc"])
     refs={m:ReferencePolicy(sim,protocol,edges,m) for m in ("direct","prerequisite","mixed")}
-    policy=Policy(refs["direct"].links).to(sim.device)
+    matrix=prerequisite_matrix(sim.kcs,edges,sim.device) if a.mode in ("M1","M4") else None
+    policy=Policy(refs["direct"].links,matrix).to(sim.device)
+    robust=a.mode in ("M2","M3","M4")
+    calibration_info=None
+    if robust:
+        support=json.loads((a.kt_root/"artifacts/data/model_support.json").read_text(encoding="utf-8"))
+        batches,calibration_info=build_calibration(a.kt_root/"artifacts/data",mapping,support,sim.device,students=a.calibration_students,seed=a.seed)
+        constraint=HistoricalConstraint(sim.model,batches,delta=a.delta,group_delta=a.group_delta)
+        adapter=TransitionAdapter(sim.model,a.rank,a.radius)
+    def reference_factory(candidate):
+        return ReferencePolicy(candidate,protocol,edges,"mixed")
     optimizer=torch.optim.Adam(policy.parameters(),lr=.001)
     rows={};coverage={}
     for split,ts in tasks.items():
@@ -40,7 +63,7 @@ def main():
     a.output.mkdir(parents=True,exist_ok=False)
     config={**{k:str(v) if isinstance(v,Path) else v for k,v in vars(a).items()},
         "protocol_sha256":sha,"graph":graph_info,"coverage":coverage,
-        "lr":.001,"gamma":1.,"lambda":.95,"clip":.2,"epochs":3}
+        "calibration":calibration_info,"reference":"mixed","lr":.001,"gamma":1.,"lambda":.95,"clip":.2,"epochs":3}
     (a.output/"config.json").write_text(json.dumps(config,indent=2),encoding="utf-8")
     rng=torch.Generator(device=sim.device).manual_seed(a.seed)
     sampler=torch.Generator().manual_seed(a.seed)
@@ -48,8 +71,11 @@ def main():
         for i in range(a.updates):
             ix=torch.randint(len(rows["train"]),(a.batch,),generator=sampler).tolist()
             _,state,_,goal=stack_tasks([rows["train"][j] for j in ix])
-            rec=collect(sim,policy,state,goal,*tapes(a.horizon,a.batch,sim.device,rng))
-            result={"update":i+1,**update(policy,optimizer,rec)}
+            if robust:
+                result={"update":i+1,**robust_update(adapter,constraint,protocol,mapping,tasks["train"],eligible,[rows["train"][j] for j in ix],policy,optimizer,reference_factory,rng,horizon=a.horizon,search_repeats=a.search_repeats,trials=a.trials,objective="absolute" if a.mode=="M2" else "relative")}
+            else:
+                rec=collect(sim,policy,state,goal,*tapes(a.horizon,a.batch,sim.device,rng))
+                result={"update":i+1,**update(policy,optimizer,rec)}
             f.write(json.dumps(result)+"\n");f.flush()
             print(result,flush=True)
     torch.save({"policy":policy.state_dict(),"config":config},a.output/"policy.pt")
