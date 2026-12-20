@@ -13,6 +13,7 @@ class Task:
     targets:tuple
     initial_target_proxy:tuple
     initial_mastered_count:int
+    concepts:tuple=()
 
 def load_tasks(kt_root,task_dir,split):
     if split not in ("lpr_train","lpr_valid"):
@@ -49,7 +50,7 @@ def load_tasks(kt_root,task_dir,split):
         if not targets or len(set(targets))!=len(targets) or set(t["initial_target_proxy"])!=set(targets):
             raise ValueError("invalid targets")
         result.append(Task(t["task_id"],uid,tuple(qs),tuple(rs),targets,
-                           tuple((k,t["initial_target_proxy"][k]) for k in targets),t["initial_mastered_count"]))
+                           tuple((k,t["initial_target_proxy"][k]) for k in targets),t["initial_mastered_count"],tuple(tuple(k) for k in ks)))
     if seen!=set(indexed) or len(result)!=audit["status_counts"]["eligible"] or len({t.task_id for t in result})!=len(result):
         raise ValueError("task count mismatch")
     return tuple(result)
