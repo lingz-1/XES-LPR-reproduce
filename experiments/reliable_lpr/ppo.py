@@ -5,10 +5,14 @@ from torch.distributions import Categorical
 from experiments.reliable_lpr.rollout import target_value
 
 class Policy(nn.Module):
-    def __init__(self, links):
+    def __init__(self, links, prerequisite_matrix=None):
         super().__init__()
         self.register_buffer("links",links.float())
-        self.actor=nn.Sequential(nn.Linear(6,48),nn.Tanh(),nn.Linear(48,32),nn.Tanh(),nn.Linear(32,5))
+        self.graph_enabled=prerequisite_matrix is not None
+        if prerequisite_matrix is not None:
+            if prerequisite_matrix.shape!=(links.shape[0],links.shape[0]):raise ValueError("invalid prerequisite matrix")
+            self.register_buffer("prerequisite_matrix",prerequisite_matrix.float())
+        self.actor=nn.Sequential(nn.Linear(6,48),nn.Tanh(),nn.Linear(48,32),nn.Tanh(),nn.Linear(32,7 if self.graph_enabled else 5))
         self.critic=nn.Sequential(nn.Linear(6,48),nn.Tanh(),nn.Linear(48,32),nn.Tanh(),nn.Linear(32,1))
         nn.init.orthogonal_(self.actor[-1].weight,gain=.02)
         nn.init.zeros_(self.actor[-1].bias)
@@ -23,6 +27,11 @@ class Policy(nn.Module):
         deficit=((1-diag)*g)@self.links/count
         general=(1-diag)@self.links/count
         features=torch.stack([hit,deficit,general,(weak@self.links)/count,tried.float()],1)
+        if self.graph_enabled:
+            pre=(g@self.prerequisite_matrix>0).float()*(1-g)
+            pre_hit=(pre@self.links)/count
+            pre_gap=((1-diag)*pre)@self.links/count
+            features=torch.cat([features,pre_hit[:,None],pre_gap[:,None]],dim=1)
         logits=torch.bmm(self.actor(obs)[:,None],features).squeeze(1)
         return Categorical(logits=logits),self.critic(obs).squeeze(1)
     @torch.no_grad()
