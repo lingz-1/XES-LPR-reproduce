@@ -36,6 +36,24 @@ class ReliablePPOTest(unittest.TestCase):
             result=update(p,opt,records,epochs=1,minibatch=4)
             self.assertTrue(torch.isfinite(torch.tensor(result["loss"])))
             self.assertTrue(any(not torch.equal(x,y) for x,y in zip(before,p.parameters())))
+    def test_action_mask(self):
+        links=torch.tensor([[1,0,0,0],[0,1,0,0],[0,0,1,0]],dtype=torch.float32)
+        pre=torch.zeros(3,3)
+        pre[2,1]=1
+        policy=Policy(links,candidate_matrix=pre)
+        diag=torch.tensor([[.2,.4,.3]])
+        goal=torch.tensor([[False,False,True]])
+        tried=torch.zeros(1,4,dtype=torch.bool)
+        dist,_=policy(diag,goal,tried,0,3)
+        self.assertEqual(float(dist.probs[0,0]),0.)
+        self.assertEqual(float(dist.probs[0,3]),0.)
+        self.assertGreater(float(dist.probs[0,1]),0.)
+        self.assertGreater(float(dist.probs[0,2]),0.)
+        tried[0,1]=True
+        tried[0,2]=True
+        dist,_=policy(diag,goal,tried,1,3)
+        self.assertEqual(float(dist.probs[0,0]),0.)
+        self.assertEqual(float(dist.probs[0,3]),0.)
     def test_directed_closure(self):
         m=prerequisite_matrix(["a","b","c"],[("a","b"),("b","c")],"cpu")
         self.assertTrue(m[2,0])
