@@ -43,8 +43,9 @@ def main():
     protocol=json.loads(a.protocol.read_text(encoding="utf-8-sig"))
     edges,graph_info=load_graph(a.graph,protocol["practice_by_kc"])
     refs={m:ReferencePolicy(sim,protocol,edges,m) for m in ("direct","prerequisite","mixed")}
-    matrix=prerequisite_matrix(sim.kcs,edges,sim.device) if a.mode in ("M1","M4") else None
-    policy=Policy(refs["direct"].links,matrix).to(sim.device)
+    candidate_matrix=prerequisite_matrix(sim.kcs,edges,sim.device)
+    matrix=candidate_matrix if a.mode in ("M1","M4") else None
+    policy=Policy(refs["direct"].links,matrix,candidate_matrix=candidate_matrix).to(sim.device)
     robust=a.mode in ("M2","M3","M4")
     calibration_info=None
     if robust:
