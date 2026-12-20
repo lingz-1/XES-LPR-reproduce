@@ -9,16 +9,17 @@ from experiments.reliable_lpr.rollout import stack_tasks
 
 def robust_update(adapter,constraint,protocol,mapping,tasks,eligible,rows,
                   policy,optimizer,reference_factory,generator,horizon=20,
-                  search_repeats=4,trials=12,objective="relative"):
+                  search_repeats=4,trials=12,objective="relative",search_generator=None):
+    if search_generator is None:raise ValueError("separate search generator required")
     if objective not in ("relative","absolute"):raise ValueError("unknown objective")
     if min(horizon,search_repeats,trials)<1:raise ValueError("invalid search configuration")
     ids,_,_,goal=stack_tasks(rows)
     device=adapter.weight.device
     shape=(search_repeats,horizon,len(ids))
-    feedback=torch.rand(shape,device=device,generator=generator)
-    actions=torch.rand(shape,device=device,generator=generator)
+    feedback=torch.rand(shape,device=device,generator=search_generator)
+    actions=torch.rand(shape,device=device,generator=search_generator)
     delta,report=search(adapter,constraint,protocol,mapping,tasks,eligible,rows,
-                        policy,reference_factory,feedback,actions,generator,trials,objective)
+                        policy,reference_factory,feedback,actions,search_generator,trials,objective)
     model=adapter.build(delta)
     sim=Simulator(model,mapping,protocol,device)
     by_id={t.task_id:t for t in tasks}
