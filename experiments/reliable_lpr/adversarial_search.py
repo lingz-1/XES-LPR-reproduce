@@ -5,7 +5,8 @@ from experiments.reliable_lpr.rollout import paired_gain,reference_callback,stac
 
 @torch.no_grad()
 def search(adapter,constraint,protocol,mapping,tasks,eligible,nominal_rows,
-           policy,reference_factory,feedback,actions,generator,trials=12):
+           policy,reference_factory,feedback,actions,generator,trials=12,objective="relative"):
+    if objective not in ("relative","absolute"):raise ValueError("unknown objective")
     if trials<1 or not nominal_rows:raise ValueError("invalid search budget")
     ids,state,_,goal=stack_tasks(nominal_rows)
     if feedback.ndim!=3 or feedback.shape!=actions.shape or feedback.shape[2]!=len(ids):
@@ -39,16 +40,16 @@ def search(adapter,constraint,protocol,mapping,tasks,eligible,nominal_rows,
             gains=[]
             for f,a in zip(feedback,actions):
                 result=paired_gain(sim,initial,goal,policy.choose,ref,f,a)
-                gains.append(result["relative_gain"])
+                gains.append(result["relative_gain"] if objective=="relative" else result["policy"]["gain"])
             value=float(torch.stack(gains).mean())
             if not torch.isfinite(torch.tensor(value)):raise ValueError("nonfinite path value")
-            row["relative_gain"]=value
+            row["objective_value"]=value
             if value<best_value:
                 best_value=value
                 best=delta.clone()
         records.append(row)
         del model
     if best is None:raise RuntimeError("no feasible dynamics including nominal")
-    return best,{"worst_observed_relative_gain":best_value,"trials":records,
+    return best,{"worst_observed_value":best_value,"objective":objective,"trials":records,
         "accepted":sum(r["constraint"]["accepted"] for r in records),
         "limitation":"Finite search on fixed development tapes; not a certified infimum."}
