@@ -9,7 +9,8 @@ from experiments.reliable_lpr.rollout import stack_tasks
 
 def robust_update(adapter,constraint,protocol,mapping,tasks,eligible,rows,
                   policy,optimizer,reference_factory,generator,horizon=20,
-                  search_repeats=4,trials=12):
+                  search_repeats=4,trials=12,objective="relative"):
+    if objective not in ("relative","absolute"):raise ValueError("unknown objective")
     if min(horizon,search_repeats,trials)<1:raise ValueError("invalid search configuration")
     ids,_,_,goal=stack_tasks(rows)
     device=adapter.weight.device
@@ -17,7 +18,7 @@ def robust_update(adapter,constraint,protocol,mapping,tasks,eligible,rows,
     feedback=torch.rand(shape,device=device,generator=generator)
     actions=torch.rand(shape,device=device,generator=generator)
     delta,report=search(adapter,constraint,protocol,mapping,tasks,eligible,rows,
-                        policy,reference_factory,feedback,actions,generator,trials)
+                        policy,reference_factory,feedback,actions,generator,trials,objective)
     model=adapter.build(delta)
     sim=Simulator(model,mapping,protocol,device)
     by_id={t.task_id:t for t in tasks}
@@ -37,5 +38,5 @@ def robust_update(adapter,constraint,protocol,mapping,tasks,eligible,rows,
     records=collect(sim,policy,state,goal,f,a)
     metrics=update(policy,optimizer,records)
     return {"training":metrics,"search":report,"selected_delta_norm":float(delta.norm()),
-        "objective":"relative_robust","search_repeats":search_repeats,
+        "objective":objective+"_robust","search_repeats":search_repeats,
         "note":"Reference value is constant for fixed selected dynamics; PPO optimizes absolute gain in that model."}
