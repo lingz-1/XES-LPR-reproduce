@@ -1,0 +1,47 @@
+import unittest
+import torch
+from experiments.reliable_lpr.ppo import Policy,update
+from experiments.reliable_lpr.graph_features import prerequisite_matrix
+
+class ReliablePPOTest(unittest.TestCase):
+    def setUp(self):
+        torch.manual_seed(42)
+        self.links=torch.tensor([[1,0,1],[0,1,1]],dtype=torch.float32)
+        self.diag=torch.tensor([[.2,.8],[.7,.3]])
+        self.goal=torch.tensor([[True,False],[False,True]])
+        self.tried=torch.zeros(2,3,dtype=torch.bool)
+    def test_capacity(self):
+        a=Policy(self.links)
+        b=Policy(self.links,torch.eye(2))
+        self.assertEqual(sum(p.numel() for p in a.parameters()),sum(p.numel() for p in b.parameters()))
+    def test_vector_time(self):
+        for matrix in (None,torch.eye(2)):
+            p=Policy(self.links,matrix)
+            d,v=p(self.diag,self.goal,self.tried,torch.tensor([0,1]),2)
+            for i in range(2):
+                one,val=p(self.diag[i:i+1],self.goal[i:i+1],self.tried[i:i+1],i,2)
+                torch.testing.assert_close(d.probs[i],one.probs[0])
+                torch.testing.assert_close(v[i],val[0])
+    def test_update(self):
+        for matrix in (None,torch.eye(2)):
+            p=Policy(self.links,matrix)
+            opt=torch.optim.Adam(p.parameters(),lr=.001)
+            records=[]
+            with torch.no_grad():
+                for t in range(3):
+                    d,v=p(self.diag,self.goal,self.tried,t,3)
+                    a=torch.tensor([0,1])
+                    records.append((self.diag,self.goal,self.tried,a,d.log_prob(a),v,torch.tensor([.1,-.05])))
+            before=[x.detach().clone() for x in p.parameters()]
+            result=update(p,opt,records,epochs=1,minibatch=4)
+            self.assertTrue(torch.isfinite(torch.tensor(result["loss"])))
+            self.assertTrue(any(not torch.equal(x,y) for x,y in zip(before,p.parameters())))
+    def test_directed_closure(self):
+        m=prerequisite_matrix(["a","b","c"],[("a","b"),("b","c")],"cpu")
+        self.assertTrue(m[2,0])
+        self.assertTrue(m[2,1])
+        self.assertFalse(m[0,2])
+        self.assertFalse(m.diag().any())
+
+if __name__=="__main__":
+    unittest.main()
