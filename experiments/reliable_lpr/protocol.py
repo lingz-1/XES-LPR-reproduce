@@ -11,6 +11,8 @@ ROOT = Path(__file__).resolve().parents[2]
 
 def partition(catalog, counts, difficulty):
     from probe_selection import build_pools
+    # verify_source returns sets; probe_selection expects indexable sequences.
+    catalog = {q: sorted(ks) for q, ks in catalog.items()}
     actions, probes = build_pools(catalog, counts, difficulty, strategy="difficulty")
     held = {q for qs in probes.values() for q in qs}
     eligible = {q for q, n in counts.items() if n > 0}
