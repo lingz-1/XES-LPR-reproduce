@@ -45,8 +45,9 @@ class Simulator:
         rows = []
         excluded = {"missing_target":0,"all_mastered":0}
         for task in tasks:
-            # Keep original target sets intact; do not silently drop unsupported targets.
-            if len(task.targets) < min_targets or any(k not in self.ki for k in task.targets):
+            # Fixed resource-defined projection, identical for all policies.
+            targets = sorted(set(task.targets).intersection(self.ki))
+            if len(targets) < min_targets:
                 excluded["missing_target"] += 1
                 continue
             q = torch.tensor([[mapping[x] if x in eligible else self.model.n_questions-1 for x in task.questions]],device=self.device)
@@ -54,7 +55,7 @@ class Simulator:
             state = self.model.update(q,r)
             diag = self.diagnose(state)[0]
             goal = torch.zeros(len(self.kcs),device=self.device,dtype=torch.bool)
-            goal[[self.ki[k] for k in task.targets]] = True
+            goal[[self.ki[k] for k in targets]] = True
             if (diag[goal]>=.5).all():
                 excluded["all_mastered"] += 1
                 continue
