@@ -12,7 +12,7 @@ class Policy(nn.Module):
         if prerequisite_matrix is not None:
             if prerequisite_matrix.shape!=(links.shape[0],links.shape[0]):raise ValueError("invalid prerequisite matrix")
             self.register_buffer("prerequisite_matrix",prerequisite_matrix.float())
-        self.actor=nn.Sequential(nn.Linear(6,48),nn.Tanh(),nn.Linear(48,32),nn.Tanh(),nn.Linear(32,7 if self.graph_enabled else 5))
+        self.actor=nn.Sequential(nn.Linear(6,48),nn.Tanh(),nn.Linear(48,32),nn.Tanh(),nn.Linear(32,7))
         self.critic=nn.Sequential(nn.Linear(6,48),nn.Tanh(),nn.Linear(48,32),nn.Tanh(),nn.Linear(32,1))
         nn.init.orthogonal_(self.actor[-1].weight,gain=.02)
         nn.init.zeros_(self.actor[-1].bias)
@@ -21,7 +21,7 @@ class Policy(nn.Module):
         n=g.sum(1).clamp_min(1)
         weak=g*(diag<.5)
         obs=torch.stack([target_value(diag,goal),weak.sum(1)/n,diag.mean(1),
-            diag.std(1,unbiased=False),torch.ones_like(n)*t/horizon,n.log()/4],1)
+            diag.std(1,unbiased=False),torch.ones_like(n)*torch.as_tensor(t,device=n.device)/horizon,n.log()/4],1)
         count=self.links.sum(0).clamp_min(1)
         hit=(g@self.links)/count
         deficit=((1-diag)*g)@self.links/count
@@ -32,6 +32,8 @@ class Policy(nn.Module):
             pre_hit=(pre@self.links)/count
             pre_gap=((1-diag)*pre)@self.links/count
             features=torch.cat([features,pre_hit[:,None],pre_gap[:,None]],dim=1)
+        else:
+            features=torch.cat([features,torch.zeros_like(features[:,:2])],dim=1)
         logits=torch.bmm(self.actor(obs)[:,None],features).squeeze(1)
         return Categorical(logits=logits),self.critic(obs).squeeze(1)
     @torch.no_grad()
@@ -70,19 +72,20 @@ def update(policy,optimizer,records,epochs=3,minibatch=128,lam=.95,clip=.2,entro
         future=value[t]
     returns=adv+value
     adv=(adv-adv.mean())/adv.std(unbiased=False).clamp_min(1e-8)
-    # Group minibatches by time to preserve scalar step feature.
+    # Mix time steps and tasks in each minibatch.
     losses=[]
     for _ in range(epochs):
-        for t in torch.randperm(h).tolist():
-            for ix in torch.randperm(b,device=act.device).split(minibatch):
-                dist,v=policy(diag[t,ix],goal[t,ix],tried[t,ix],t,h)
-                ratio=(dist.log_prob(act[t,ix])-oldlog[t,ix]).exp()
-                a=adv[t,ix]
-                actor=-torch.minimum(ratio*a,ratio.clamp(1-clip,1+clip)*a).mean()
-                loss=actor+.5*(v-returns[t,ix]).square().mean()-entropy*dist.entropy().mean()
-                optimizer.zero_grad(set_to_none=True)
-                loss.backward()
-                nn.utils.clip_grad_norm_(policy.parameters(),.5)
-                optimizer.step()
-                losses.append(float(loss.detach()))
+        for flat in torch.randperm(h*b,device=act.device).split(minibatch):
+            t=flat//b
+            ix=flat%b
+            dist,v=policy(diag[t,ix],goal[t,ix],tried[t,ix],t,h)
+            ratio=(dist.log_prob(act[t,ix])-oldlog[t,ix]).exp()
+            a=adv[t,ix]
+            actor=-torch.minimum(ratio*a,ratio.clamp(1-clip,1+clip)*a).mean()
+            loss=actor+.5*(v-returns[t,ix]).square().mean()-entropy*dist.entropy().mean()
+            optimizer.zero_grad(set_to_none=True)
+            loss.backward()
+            nn.utils.clip_grad_norm_(policy.parameters(),.5)
+            optimizer.step()
+            losses.append(float(loss.detach()))
     return {"loss":sum(losses)/len(losses),"mean_gain":float(reward.sum(0).mean())}
