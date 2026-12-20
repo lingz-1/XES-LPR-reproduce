@@ -1,0 +1,73 @@
+"""Train nominal KC PPO and evaluate fixed educational references."""
+import argparse
+import json
+from pathlib import Path
+import torch
+from experiments.reliable_lpr.load_resources import load
+from experiments.reliable_lpr.graph import load_graph
+from experiments.reliable_lpr.reference_policy import ReferencePolicy
+from experiments.reliable_lpr.rollout import stack_tasks,rollout,reference_callback
+from experiments.reliable_lpr.ppo import Policy,collect,update
+
+def tapes(h,b,device,generator):
+    return tuple(torch.rand((h,b),device=device,generator=generator) for _ in range(2))
+
+def main():
+    p=argparse.ArgumentParser(description=__doc__)
+    for name in ("kt-root","task-dir","protocol","graph","output"):
+        p.add_argument("--"+name,type=Path,required=True)
+    p.add_argument("--device",default="cuda")
+    p.add_argument("--seed",type=int,default=42)
+    p.add_argument("--horizon",type=int,default=20)
+    p.add_argument("--batch",type=int,default=32)
+    p.add_argument("--updates",type=int,default=64)
+    p.add_argument("--eval-repeats",type=int,default=8)
+    a=p.parse_args()
+    if min(a.horizon,a.batch,a.updates,a.eval_repeats)<1:p.error("positive counts required")
+    if a.output.exists():p.error("output already exists")
+    torch.manual_seed(a.seed)
+    sim,tasks,mapping,eligible,sha=load(a.kt_root,a.task_dir,a.protocol,a.device)
+    protocol=json.loads(a.protocol.read_text(encoding="utf-8-sig"))
+    edges,graph_info=load_graph(a.graph,protocol["practice_by_kc"])
+    refs={m:ReferencePolicy(sim,protocol,edges,m) for m in ("direct","prerequisite","mixed")}
+    policy=Policy(refs["direct"].links).to(sim.device)
+    optimizer=torch.optim.Adam(policy.parameters(),lr=.001)
+    rows={};coverage={}
+    for split,ts in tasks.items():
+        rows[split],excluded=sim.prepare(ts,mapping,eligible)
+        coverage[split]={"total":len(ts),"retained":len(rows[split]),"excluded":excluded}
+        if not rows[split]:raise ValueError("no eligible tasks: "+split)
+    a.output.mkdir(parents=True,exist_ok=False)
+    config={**{k:str(v) if isinstance(v,Path) else v for k,v in vars(a).items()},
+        "protocol_sha256":sha,"graph":graph_info,"coverage":coverage,
+        "lr":.001,"gamma":1.,"lambda":.95,"clip":.2,"epochs":3}
+    (a.output/"config.json").write_text(json.dumps(config,indent=2),encoding="utf-8")
+    rng=torch.Generator(device=sim.device).manual_seed(a.seed)
+    sampler=torch.Generator().manual_seed(a.seed)
+    with (a.output/"train.jsonl").open("x",encoding="utf-8") as f:
+        for i in range(a.updates):
+            ix=torch.randint(len(rows["train"]),(a.batch,),generator=sampler).tolist()
+            _,state,_,goal=stack_tasks([rows["train"][j] for j in ix])
+            rec=collect(sim,policy,state,goal,*tapes(a.horizon,a.batch,sim.device,rng))
+            result={"update":i+1,**update(policy,optimizer,rec)}
+            f.write(json.dumps(result)+"\n");f.flush()
+            print(result,flush=True)
+    torch.save({"policy":policy.state_dict(),"config":config},a.output/"policy.pt")
+    policy.eval()
+    rng=torch.Generator(device=sim.device).manual_seed(a.seed+100000)
+    with (a.output/"validation.jsonl").open("x",encoding="utf-8") as f:
+        for start in range(0,len(rows["valid"]),a.batch):
+            batch=rows["valid"][start:start+a.batch]
+            ids,state,_,goal=stack_tasks(batch)
+            callbacks={"ppo":policy.choose,**{m:reference_callback(r,goal) for m,r in refs.items()}}
+            for rep in range(a.eval_repeats):
+                feedback,actions=tapes(a.horizon,len(ids),sim.device,rng)
+                results={m:rollout(sim,state,goal,cb,feedback,actions) for m,cb in callbacks.items()}
+                for j,tid in enumerate(ids):
+                    scores={m:{k:float(r[k][j]) for k in ("gain","ep","repeat_rate")} for m,r in results.items()}
+                    f.write(json.dumps({"task_id":tid,"student_id":batch[j][1],"repeat":rep,
+                        "scores":scores,"relative_gain":{m:scores["ppo"]["gain"]-scores[m]["gain"] for m in refs}},allow_nan=False)+"\n")
+            f.flush()
+            print("validation",start+len(ids),"/",len(rows["valid"]),flush=True)
+
+if __name__=="__main__":main()
