@@ -31,7 +31,7 @@ def evaluate(sim,policy,rows,links,pre_matrix,feedback,action_uniforms):
         action=policy.choose(diag,goal,tried,t,feedback.shape[0],action_uniforms[t])
         # A multi-KC question can directly link to several KCs.
         direct=links[:,action].T.bool() & goal
-        pre=((direct.float()@pre_matrix)>0)&goal&~direct
+        pre=((direct.float()@pre_matrix.T.float())>0)&goal&~direct
         unrelated=goal&~direct&~pre
         old=diag
         state,diag,y=sim.step(state,action,feedback[t])
