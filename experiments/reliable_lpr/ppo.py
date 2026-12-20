@@ -5,10 +5,15 @@ from torch.distributions import Categorical
 from experiments.reliable_lpr.rollout import target_value
 
 class Policy(nn.Module):
-    def __init__(self, links, prerequisite_matrix=None):
+    def __init__(self, links, prerequisite_matrix=None, candidate_matrix=None):
         super().__init__()
         self.register_buffer("links",links.float())
         self.graph_enabled=prerequisite_matrix is not None
+        if candidate_matrix is not None:
+            if candidate_matrix.shape!=(links.shape[0],links.shape[0]):raise ValueError('invalid candidate matrix')
+            self.register_buffer('candidate_matrix',candidate_matrix.float())
+        else:
+            self.candidate_matrix=None
         if prerequisite_matrix is not None:
             if prerequisite_matrix.shape!=(links.shape[0],links.shape[0]):raise ValueError("invalid prerequisite matrix")
             self.register_buffer("prerequisite_matrix",prerequisite_matrix.float())
@@ -35,6 +40,12 @@ class Policy(nn.Module):
         else:
             features=torch.cat([features,torch.zeros_like(features[:,:2])],dim=1)
         logits=torch.bmm(self.actor(obs)[:,None],features).squeeze(1)
+        candidate=g if self.candidate_matrix is None else torch.maximum(g,(g@self.candidate_matrix>0).float())
+        allowed=(candidate@self.links)>0
+        if not allowed.any(1).all():raise ValueError('no target/prerequisite-linked actions')
+        fresh=allowed & ~tried
+        allowed=torch.where(fresh.any(1,keepdim=True),fresh,allowed)
+        logits=logits.masked_fill(~allowed,-torch.inf)
         return Categorical(logits=logits),self.critic(obs).squeeze(1)
     @torch.no_grad()
     def choose(self,diag,goal,tried,t,h,u):
