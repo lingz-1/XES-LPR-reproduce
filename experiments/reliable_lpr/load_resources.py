@@ -54,13 +54,17 @@ def main():
     report={"protocol_sha256":sha,"splits":{}}
     for split,ts in tasks.items():
         covered=sum(sum(k in sim.ki for k in t.targets) for t in ts)
+        target_audit=[{"task_id":t.task_id,"original_targets":list(t.targets),"diagnosable_targets":[k for k in t.targets if k in sim.ki],"excluded_targets":[k for k in t.targets if k not in sim.ki]} for t in ts]
+        full=sum(not x["excluded_targets"] for x in target_audit)
+        partial=sum(bool(x["diagnosable_targets"]) for x in target_audit)
         total=sum(len(t.targets) for t in ts)
         rows,excluded=sim.prepare(ts,mapping,eligible)
         report["splits"][split]={"original_eligible_tasks":len(ts),"retained":len(rows),
-            "excluded":excluded,"target_links":total,"covered_target_links":covered,
+            "excluded":excluded,"full_target_tasks":full,"nonempty_intersection_tasks":partial,
+            "target_audit":target_audit,"target_links":total,"covered_target_links":covered,
             "task_coverage":len(rows)/len(ts) if ts else None,
             "target_coverage":covered/total if total else None}
-        print(split,report["splits"][split],flush=True)
+        print(split,{k:v for k,v in report["splits"][split].items() if k!="target_audit"},flush=True)
         del rows
     a.output.parent.mkdir(parents=True,exist_ok=True)
     with a.output.open("x",encoding="utf-8") as f:json.dump(report,f,indent=2)
