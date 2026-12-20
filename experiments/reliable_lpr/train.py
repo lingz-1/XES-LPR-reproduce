@@ -67,12 +67,13 @@ def main():
     (a.output/"config.json").write_text(json.dumps(config,indent=2),encoding="utf-8")
     rng=torch.Generator(device=sim.device).manual_seed(a.seed)
     sampler=torch.Generator().manual_seed(a.seed)
+    search_rng=torch.Generator(device=sim.device).manual_seed(a.seed+200000)
     with (a.output/"train.jsonl").open("x",encoding="utf-8") as f:
         for i in range(a.updates):
             ix=torch.randint(len(rows["train"]),(a.batch,),generator=sampler).tolist()
             _,state,_,goal=stack_tasks([rows["train"][j] for j in ix])
             if robust:
-                result={"update":i+1,**robust_update(adapter,constraint,protocol,mapping,tasks["train"],eligible,[rows["train"][j] for j in ix],policy,optimizer,reference_factory,rng,horizon=a.horizon,search_repeats=a.search_repeats,trials=a.trials,objective="absolute" if a.mode=="M2" else "relative")}
+                result={"update":i+1,**robust_update(adapter,constraint,protocol,mapping,tasks["train"],eligible,[rows["train"][j] for j in ix],policy,optimizer,reference_factory,rng,horizon=a.horizon,search_repeats=a.search_repeats,trials=a.trials,objective="absolute" if a.mode=="M2" else "relative",search_generator=search_rng)}
             else:
                 rec=collect(sim,policy,state,goal,*tapes(a.horizon,a.batch,sim.device,rng))
                 result={"update":i+1,**update(policy,optimizer,rec)}
