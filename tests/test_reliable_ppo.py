@@ -1,6 +1,6 @@
 import unittest
 import torch
-from experiments.reliable_lpr.ppo import Policy,update
+from experiments.reliable_lpr.ppo import Policy,update,ep_value
 from experiments.reliable_lpr.graph_features import prerequisite_matrix
 
 class ReliablePPOTest(unittest.TestCase):
@@ -36,6 +36,19 @@ class ReliablePPOTest(unittest.TestCase):
             result=update(p,opt,records,epochs=1,minibatch=4)
             self.assertTrue(torch.isfinite(torch.tensor(result["loss"])))
             self.assertTrue(any(not torch.equal(x,y) for x,y in zip(before,p.parameters())))
+    def test_ep_reward_telescopes_and_zero_denominator(self):
+        goal=torch.tensor([[True,True],[True,False]])
+        initial=torch.tensor([[.2,.8],[.9,.2]])
+        middle=torch.tensor([[.6,.8],[.8,.2]])
+        final=torch.tensor([[.6,.3],[.7,.2]])
+        denom=((initial<.5)&goal).sum(1)
+        v0=ep_value(initial,goal,denom)
+        v1=ep_value(middle,goal,denom)
+        v2=ep_value(final,goal,denom)
+        torch.testing.assert_close((v1-v0)+(v2-v1),v2-v0)
+        self.assertEqual(float((v2-v0)[0]),0.)
+        self.assertEqual(float((v2-v0)[1]),0.)
+
     def test_action_mask(self):
         links=torch.tensor([[1,0,0,0],[0,1,0,0],[0,0,1,0]],dtype=torch.float32)
         pre=torch.zeros(3,3)
