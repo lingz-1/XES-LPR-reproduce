@@ -28,6 +28,7 @@ def main():
     p.add_argument("--updates",type=int,default=64)
     p.add_argument("--eval-repeats",type=int,default=8)
     p.add_argument("--mode",choices=["M0","M1","M2","M3","M4"],default="M0")
+    p.add_argument("--reward",choices=["gain","ep"],default="gain",help="PPO reward: continuous goal gain or per-step Ep increment")
     p.add_argument("--rank",type=int,default=4)
     p.add_argument("--radius",type=float,default=.05)
     p.add_argument("--trials",type=int,default=12)
@@ -37,6 +38,8 @@ def main():
     p.add_argument("--group-delta",type=float,default=.005)
     a=p.parse_args()
     if min(a.horizon,a.batch,a.updates,a.eval_repeats)<1:p.error("positive counts required")
+    if a.reward=="ep" and a.mode in ("M2","M3","M4"):
+        p.error("Ep reward comparison currently supports nominal M0/M1 only")
     if a.output.exists():p.error("output already exists")
     torch.manual_seed(a.seed)
     sim,tasks,mapping,eligible,sha=load(a.kt_root,a.task_dir,a.protocol,a.device)
@@ -76,7 +79,7 @@ def main():
             if robust:
                 result={"update":i+1,**robust_update(adapter,constraint,protocol,mapping,tasks["train"],eligible,[rows["train"][j] for j in ix],policy,optimizer,reference_factory,rng,horizon=a.horizon,search_repeats=a.search_repeats,trials=a.trials,objective="absolute" if a.mode=="M2" else "relative",search_generator=search_rng)}
             else:
-                rec=collect(sim,policy,state,goal,*tapes(a.horizon,a.batch,sim.device,rng))
+                rec=collect(sim,policy,state,goal,*tapes(a.horizon,a.batch,sim.device,rng),reward_mode=a.reward)
                 result={"update":i+1,**update(policy,optimizer,rec)}
             f.write(json.dumps(result)+"\n");f.flush()
             print(result,flush=True)
