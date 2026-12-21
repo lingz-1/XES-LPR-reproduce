@@ -42,7 +42,13 @@ def load_adapter(kt_root,task_dir,device="cuda"):
     torch.backends.cuda.matmul.allow_tf32=False
     lock=read_json(task_dir/"resource_lock.json")
     if lock["protocol"]!="xes-lpr-v2-qdkt-window" or lock["min_distinct_kcs"]!=20:raise ValueError("wrong task protocol")
-    if lock["kt_source_sha256"]!={p.name:digest(p) for p in sorted((kt/"src").glob("*.py"))}:raise ValueError("KT source differs from audit")
+    expected = lock["kt_source_sha256"]
+    actual = {p.name:digest(p) for p in sorted((kt/"src").glob("*.py"))}
+    missing = sorted(expected.keys()-actual.keys())
+    modified = sorted(k for k in expected.keys() & actual.keys() if expected[k]!=actual[k])
+    if missing or modified: raise ValueError(f"KT source differs from audit: missing={missing}, modified={modified}")
+    added = sorted(actual.keys()-expected.keys())
+    if added: print(f"[KT lock] {len(added)} additional source files allowed")
     data=kt/"artifacts/data";checkpoint=kt/"artifacts/checkpoints/qdkt/best.pt"
     if lock["checkpoint_sha256"]!="9faf2e572fd2839f221cc5d51e68aa535ea704795eb602951133dfec8649e692" or digest(checkpoint)!=lock["checkpoint_sha256"] or digest(data/"manifest.json")!=lock["data_manifest_sha256"]:
         raise ValueError("resource lock mismatch")

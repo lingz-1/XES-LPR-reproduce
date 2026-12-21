@@ -1,4 +1,8 @@
-# 当前主实验配置：qDKT v2
+# XES 统一学习路径推荐实验
+
+当前训练与验证统一使用 [单窗口、逐题交互、固定预算协议](docs/STANDARD_LPR.md)。入口为 `python -m scripts.run_standard`。数据量与筛选统计见 `python -m scripts.standard_coverage`。下方为旧实验记录。
+
+## 历史配置 qDKT v2
 
 [能力导向推荐、目标置换检验与研究总结](experiments/target_specificity/README.md)
 
