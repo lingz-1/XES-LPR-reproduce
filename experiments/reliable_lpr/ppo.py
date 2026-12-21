@@ -52,19 +52,32 @@ class Policy(nn.Module):
         dist,_=self(diag,goal,tried,t,h)
         return (dist.probs.cumsum(1)<=u[:,None]).sum(1).clamp_max(dist.probs.shape[1]-1)
 
+def ep_value(diag,goal,initial_unmastered):
+    """Ep numerator at a state, normalized by the fixed initial unmastered count."""
+    return ((diag >= .5) & goal).sum(1).float() / initial_unmastered.clamp_min(1)
+
+
 @torch.no_grad()
-def collect(sim,policy,state,goal,feedback,action_uniform):
+def collect(sim,policy,state,goal,feedback,action_uniform,reward_mode="gain"):
+    if reward_mode not in ("gain","ep"):
+        raise ValueError("reward_mode must be gain or ep")
     h,b=feedback.shape
     if feedback.shape!=action_uniform.shape or h<1:raise ValueError("invalid tapes")
     state=tuple(x.clone() for x in state)
     diag=sim.diagnose(state)
     tried=torch.zeros((b,len(sim.questions)),device=diag.device,dtype=torch.bool)
+    initial_unmastered=((diag < .5) & goal).sum(1)
+    if reward_mode == "ep" and not (initial_unmastered > 0).all():
+        raise ValueError("Ep requires at least one initially unmastered goal KC")
     records=[]
     for t in range(h):
         dist,v=policy(diag,goal,tried,t,h)
         a=(dist.probs.cumsum(1)<=action_uniform[t,:,None]).sum(1).clamp_max(dist.probs.shape[1]-1)
         new,nd,y=sim.step(state,a,feedback[t])
-        reward=target_value(nd,goal)-target_value(diag,goal)
+        if reward_mode == "ep":
+            reward=ep_value(nd,goal,initial_unmastered)-ep_value(diag,goal,initial_unmastered)
+        else:
+            reward=target_value(nd,goal)-target_value(diag,goal)
         records.append((diag,goal,tried.clone(),a,dist.log_prob(a),v,reward))
         tried.scatter_(1,a[:,None],True)
         state,diag=new,nd
