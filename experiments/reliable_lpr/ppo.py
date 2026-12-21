@@ -54,7 +54,8 @@ class Policy(nn.Module):
 
 def ep_value(diag,goal,initial_unmastered):
     """Ep numerator at a state, normalized by the fixed initial unmastered count."""
-    return ((diag >= .5) & goal).sum(1).float() / initial_unmastered.clamp_min(1)
+    value=((diag >= .5) & goal).sum(1).float() / initial_unmastered.clamp_min(1)
+    return torch.where(initial_unmastered > 0,value,torch.zeros_like(value))
 
 
 @torch.no_grad()
@@ -67,8 +68,6 @@ def collect(sim,policy,state,goal,feedback,action_uniform,reward_mode="gain"):
     diag=sim.diagnose(state)
     tried=torch.zeros((b,len(sim.questions)),device=diag.device,dtype=torch.bool)
     initial_unmastered=((diag < .5) & goal).sum(1)
-    if reward_mode == "ep" and not (initial_unmastered > 0).all():
-        raise ValueError("Ep requires at least one initially unmastered goal KC")
     records=[]
     for t in range(h):
         dist,v=policy(diag,goal,tried,t,h)
